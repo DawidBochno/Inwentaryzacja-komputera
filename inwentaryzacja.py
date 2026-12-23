@@ -98,7 +98,7 @@ $f = [ordered]@{
   aktywacja = Proba { Get-CimInstance SoftwareLicensingProduct -Filter ("ApplicationID='55c92734-d682-4d71-983e-d6ec3f16059f'" +
     " AND PartialProductKey IS NOT NULL") | ForEach-Object { [ordered]@{
     opis = $_.Description; stan = [int]$_.LicenseStatus; klucz = $_.PartialProductKey } } }
-  aktualizacja = Czas (Proba { (New-Object -ComObject Microsoft.Update.AutoUpdate).Results.LastInstallationSuccessDate })
+  aktualizacja = Czas (Proba { Get-HotFix | ForEach-Object InstalledOn | Sort-Object | Select-Object -Last 1 })
   siec = Proba { Get-CimInstance Win32_NetworkAdapterConfiguration -Filter 'IPEnabled=TRUE' | ForEach-Object { [ordered]@{
     karta = $_.Description; mac = $_.MACAddress; ip = @($_.IPAddress); brama = @($_.DefaultIPGateway);
     dns = @($_.DNSServerSearchOrder); dhcp = [bool]$_.DHCPEnabled } } }
@@ -275,9 +275,13 @@ def analizuj(f, teraz):
 
 def wypelnij(ws, naglowki, wiersze):
     from openpyxl.styles import Font
+    from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
     ws.append(naglowki)
     for w in wiersze:
-        ws.append(["" if v is None else v for v in w])
+        ws.append(["" if v is None else ILLEGAL_CHARACTERS_RE.sub("", v) if isinstance(v, str) else v for v in w])
+        for c in ws[ws.max_row]:
+            if c.data_type == "f":
+                c.data_type = "s"  # nazwa programu "=..." z rejestru to tekst, nie formula
     for c in ws[1]:
         c.font = Font(bold=True)
         szer = max(len(str(ws.cell(r, c.column).value or "")) for r in range(1, min(ws.max_row, 200) + 1))
@@ -405,7 +409,7 @@ def gui():
 
     def pokaz(arkusze, plik):
         for z in zakladki.tabs():
-            zakladki.forget(z)
+            root.nametowidget(z).destroy()  # forget() zostawialby stare tabele w pamieci
         for nazwa, nag, wiersze in arkusze:
             ramka = ttk.Frame(zakladki)
             t = ttk.Treeview(ramka, columns=nag, show="headings")
@@ -513,6 +517,11 @@ def selftest():
     k = dict(arkusze2[0][2])
     assert uwagi == ["dysk ST1000: stan ostrzeżenie", "mało miejsca na C: (5%)", "Windows nieaktywowany",
                      "brak aktualizacji Windows od ponad 35 dni"], uwagi
+    from openpyxl import Workbook
+    ws = Workbook().active
+    wypelnij(ws, ["a", "b"], [["=1+1", "x\x07\x00y"]])
+    assert [(c.value, c.data_type) for c in ws[2]] == [("=1+1", "s"), ("xy", "s")]
+    assert "LastInstallationSuccessDate" not in SKRYPT_PS  # liczy definicje Defendera
     assert k["Typ"] == "laptop" and k["Pamięć RAM"] == "16 GB" and k["Ostatnia aktualizacja"] == "brak danych"
     assert k["Aktywacja Windows"].startswith("nieaktywowany (powiadomienia) (RETAIL")
     assert k["Adres IP"] == "" and k["Programy"] == 1
